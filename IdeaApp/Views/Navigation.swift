@@ -12,9 +12,21 @@ enum AppRoute: Hashable {
 /// Resolves a route to its screen. Opening another idea from inside a
 /// conversation (a branch, the idea it came from) pushes it onto the same stack.
 struct IdeaDestination: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.posture) private var posture
     @Query private var ideas: [Idea]
     let route: AppRoute
     @Binding var path: [AppRoute]
+    /// Set when this screen is the split view's selection rather than one pushed
+    /// onto the stack, so a new idea or a deletion changes the selection instead.
+    var root: Binding<AppRoute?>? = nil
+
+    /// A conversation has its own bar for typing, so on a phone-sized screen the
+    /// tab bar steps aside, as it does in chat apps. On a wide screen it stays,
+    /// except in duck mode, where the flat half is left for typing.
+    private var tabBar: Visibility {
+        sizeClass == .regular && posture.laptopCreaseY == nil ? .automatic : .hidden
+    }
 
     var body: some View {
         switch route {
@@ -22,15 +34,13 @@ struct IdeaDestination: View {
             if let idea = ideas.first(where: { $0.id == id }) {
                 IdeaDetailView(idea: idea, selectionID: pushIdea)
                     .id(id)
-                    // A conversation has its own bar for typing, so the tab bar steps
-                    // aside, as it does in chat apps. It's back on every other screen.
-                    .toolbar(.hidden, for: .tabBar)
+                    .toolbar(tabBar, for: .tabBar)
             } else {
                 gone
             }
         case let .journey(id):
             if let root = ideas.first(where: { $0.id == id }) {
-                JourneyView(root: root, path: $path)
+                JourneyView(root: root, onDeleteRoot: close)
             } else {
                 gone
             }
@@ -38,15 +48,28 @@ struct IdeaDestination: View {
             CategoryView(name: name)
         case .newIdea:
             NewIdeaView { idea in
-                if !path.isEmpty { path.removeLast() }
-                path.append(.idea(idea.id))
+                if let root {
+                    root.wrappedValue = .idea(idea.id)
+                } else {
+                    if !path.isEmpty { path.removeLast() }
+                    path.append(.idea(idea.id))
+                }
             }
-            .toolbar(.hidden, for: .tabBar)
+            .toolbar(tabBar, for: .tabBar)
         }
     }
 
     private var gone: some View {
         ContentUnavailableView("This idea is gone", systemImage: "questionmark.circle")
+    }
+
+    /// Leaves this screen once its idea is deleted.
+    private func close() {
+        if let root {
+            root.wrappedValue = nil
+        } else if !path.isEmpty {
+            path.removeLast()
+        }
     }
 
     private var pushIdea: Binding<Idea.ID?> {

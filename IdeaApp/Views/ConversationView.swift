@@ -5,6 +5,7 @@ struct ConversationView: View {
     @Environment(\.modelContext) private var context
     @Environment(CoachSession.self) private var session
     @Environment(\.theme) private var theme
+    @Environment(\.posture) private var posture
     let idea: Idea
     @Binding var selectionID: Idea.ID?
     @Binding var showConversation: Bool
@@ -35,51 +36,70 @@ struct ConversationView: View {
         lastAssistant?.suggestions.isEmpty ?? false
     }
 
-    var body: some View {
+    /// Duck mode: an iPhone Duo half open like a small laptop. What Claude said
+    /// last fills the half that faces you, and the flat half is for your answer.
+    private var duckCreaseY: CGFloat? {
+        idea.isLocked ? nil : posture.laptopCreaseY
+    }
+
+    /// The messages, top to bottom. In duck mode the quick replies sit below the
+    /// fold with the message field instead of under the last message.
+    private func transcript(repliesInline: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if session.isUsingDemoReplies {
+                Label("Scripted demo replies, not Claude", systemImage: "exclamationmark.bubble")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondaryText)
+                    .frame(maxWidth: .infinity)
+            }
+            if idea.isSample {
+                Label("Sample idea. Claude didn't write these replies.", systemImage: "info.circle")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.secondaryText)
+                    .frame(maxWidth: .infinity)
+            }
+            if messages.isEmpty {
+                FirstPromptView()
+            }
+            ForEach(messages.filter { !$0.isHidden }) { message in
+                MessageRow(message: message, idea: idea, onExplore: explore, onOpen: open)
+                    .id(message.id)
+            }
+            if session.isBuildingIdeas(idea) {
+                BuildingIdeasIndicator()
+            } else if session.isThinking(idea) {
+                TypingIndicator()
+            } else if repliesInline {
+                suggestedReplies
+            }
+            if let failure {
+                FailureRow(failure: failure, canRetry: waitingOnReply) {
+                    session.retry(idea, in: context)
+                }
+            }
+            Color.clear.frame(height: 1).id(BottomAnchor.id)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private var suggestedReplies: some View {
+        if showsSuggestedReplies, let lastAssistant {
+            SuggestedReplies(
+                replies: lastAssistant.quickReplies,
+                showIdeas: offersIdeasButton,
+                onSend: send
+            )
+        }
+    }
+
+    private var chat: some View {
         ScrollViewReader { scroller in
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    if session.isUsingDemoReplies {
-                        Label("Scripted demo replies, not Claude", systemImage: "exclamationmark.bubble")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.secondaryText)
-                            .frame(maxWidth: .infinity)
-                    }
-                    if idea.isSample {
-                        Label("Sample idea. Claude didn't write these replies.", systemImage: "info.circle")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(theme.secondaryText)
-                            .frame(maxWidth: .infinity)
-                    }
-                    if messages.isEmpty {
-                        FirstPromptView()
-                    }
-                    ForEach(messages.filter { !$0.isHidden }) { message in
-                        MessageRow(message: message, idea: idea, onExplore: explore, onOpen: open)
-                            .id(message.id)
-                    }
-                    if session.isBuildingIdeas(idea) {
-                        BuildingIdeasIndicator()
-                    } else if session.isThinking(idea) {
-                        TypingIndicator()
-                    } else if showsSuggestedReplies, let lastAssistant {
-                        SuggestedReplies(
-                            replies: lastAssistant.quickReplies,
-                            showIdeas: offersIdeasButton,
-                            onSend: send
-                        )
-                    }
-                    if let failure {
-                        FailureRow(failure: failure, canRetry: waitingOnReply) {
-                            session.retry(idea, in: context)
-                        }
-                    }
-                    Color.clear.frame(height: 1).id(BottomAnchor.id)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .frame(maxWidth: 760)
-                .frame(maxWidth: .infinity)
+                transcript(repliesInline: true)
             }
             .defaultScrollAnchor(.bottom)
             // Belt and braces: land on the latest message when the chat opens.
@@ -112,6 +132,16 @@ struct ConversationView: View {
             .onChange(of: session.isThinking(idea)) { scrollToBottom(scroller) }
             .onChange(of: composerFocused) {
                 if composerFocused { scrollToBottom(scroller) }
+            }
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let duckCreaseY {
+                duckMode(creaseY: duckCreaseY)
+            } else {
+                chat
             }
         }
         .overlay {
@@ -153,6 +183,48 @@ struct ConversationView: View {
                 }
             }
         }
+    }
+
+    /// Like a laptop: the conversation and the message field fill the half that
+    /// stands up, in larger type, ending at the fold, and the keyboard opens on the
+    /// flat half. The keyboard never pushes anything above the fold.
+    private func duckMode(creaseY: CGFloat) -> some View {
+        GeometryReader { proxy in
+            let top = max(creaseY - proxy.frame(in: .global).minY, 160)
+            VStack(spacing: 0) {
+                ScrollViewReader { scroller in
+                    ScrollView {
+                        transcript(repliesInline: true)
+                            .font(.title3)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .defaultScrollAnchor(.bottom, for: .sizeChanges)
+                    .scrollDismissesKeyboard(.interactively)
+                    .onChange(of: messages.count) { scrollToBottom(scroller) }
+                    .onChange(of: session.isThinking(idea)) { scrollToBottom(scroller) }
+                    .safeAreaBar(edge: .bottom) {
+                        ComposerBar(draft: $draft, focus: $composerFocused, isBusy: session.isBusy(idea), onSend: send)
+                            .frame(maxWidth: 760)
+                    }
+                }
+                .frame(height: top)
+
+                // The flat half is the keyboard's. When it's put away, a button
+                // brings it back.
+                Button {
+                    composerFocused = true
+                } label: {
+                    Label("Type a Reply", systemImage: "keyboard")
+                }
+                .buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+                .tint(theme.accent)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .ignoresSafeArea(.keyboard)
+        .background(ThemeBackground())
+        .onAppear { composerFocused = true }
     }
 
     private func send(_ text: String) {

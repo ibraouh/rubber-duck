@@ -8,7 +8,8 @@ struct HomeView: View {
     @Environment(CoachSession.self) private var session
     @Environment(\.theme) private var theme
     @Query(sort: \Idea.updatedAt, order: .reverse) private var ideas: [Idea]
-    @Binding var path: [AppRoute]
+    /// The journey open beside the list, or the screen a row opened on a phone.
+    @Binding var selection: AppRoute?
     @State private var pendingDelete: Idea?
 
     private var journeys: [Idea] { ideas.filter { $0.parent == nil } }
@@ -22,7 +23,7 @@ struct HomeView: View {
     }
 
     var body: some View {
-        List {
+        List(selection: $selection) {
             ForEach(sections, id: \.title) { section in
                 Section(theme.heading(section.title)) {
                     ForEach(section.items) { root in
@@ -53,7 +54,7 @@ struct HomeView: View {
                 } description: {
                     Text(theme.words.emptyListBody)
                 } actions: {
-                    Button(theme.words.newIdea) { path.append(.newIdea) }
+                    Button(theme.words.newIdea) { selection = .newIdea }
                         .buttonStyle(.borderedProminent)
                         .tint(theme.accent)
                 }
@@ -62,10 +63,10 @@ struct HomeView: View {
         .navigationTitle("Home")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button(theme.words.newIdea, systemImage: theme.symbols.newIdea) { path.append(.newIdea) }
+                Button(theme.words.newIdea, systemImage: theme.symbols.newIdea) { selection = .newIdea }
             }
         }
-        .deleteConfirmation(for: $pendingDelete) { session.delete($0, in: context) }
+        .deleteConfirmation(for: $pendingDelete) { delete($0) }
     }
 
     /// The glow behind the title takes the category colors of your latest
@@ -103,10 +104,18 @@ struct HomeView: View {
     /// Deleting a journey with branches asks first, since it takes them all.
     private func requestDelete(_ idea: Idea) {
         if idea.descendants.isEmpty {
-            withAnimation { session.delete(idea, in: context) }
+            withAnimation { delete(idea) }
         } else {
             pendingDelete = idea
         }
+    }
+
+    /// Deletes a journey, and closes it first if it's the one open beside the list.
+    private func delete(_ root: Idea) {
+        if selection == .idea(root.id) || selection == .journey(root.id) {
+            selection = nil
+        }
+        session.delete(root, in: context)
     }
 }
 

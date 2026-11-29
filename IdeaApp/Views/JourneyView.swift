@@ -7,7 +7,8 @@ struct JourneyView: View {
     @Environment(CoachSession.self) private var session
     @Environment(\.theme) private var theme
     let root: Idea
-    @Binding var path: [AppRoute]
+    /// Leaves this screen, for when its journey is deleted.
+    var onDeleteRoot: () -> Void
     @State private var pendingDelete: Idea?
 
     var body: some View {
@@ -58,7 +59,7 @@ struct JourneyView: View {
             }
         }
         .deleteConfirmation(for: $pendingDelete) { idea in
-            if idea === root, !path.isEmpty { path.removeLast() }
+            if idea === root { onDeleteRoot() }
             session.delete(idea, in: context)
         }
     }

@@ -17,6 +17,7 @@ struct RootView: View {
             }
             .themed(theme)
             .onChange(of: themeID, initial: true) { applyAppearance() }
+            .readsPosture()
     }
 
     /// Sets Light, Dark or the device's own mode on the window. SwiftUI's
